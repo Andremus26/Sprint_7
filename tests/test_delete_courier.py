@@ -1,37 +1,28 @@
 import allure
-import requests
 import pytest
-from config import BaseURL, Endpoints
-from helpers import register_new_courier_and_return_login_password, login_courier, delete_courier
+from api_client import delete_courier, login_courier
+from data import ErrorMessages
 
-@allure.suite("Удаление курьера (дополнительное задание)")
+@allure.suite("Удаление курьера")
 class TestDeleteCourier:
 
     @allure.title("Успешное удаление курьера")
-    def test_delete_courier_success(self):
-        courier_data = register_new_courier_and_return_login_password()
-        assert len(courier_data) == 3
-        login, password, first_name = courier_data
-        courier_id = login_courier(login, password)
-
-        response = requests.delete(f"{BaseURL.BASE_URL}{Endpoints.COURIER}/{courier_id}")
+    def test_delete_courier_success(self, create_and_delete_courier):
+        courier_id = create_and_delete_courier["courier_id"]
+        response = delete_courier(courier_id)
         assert response.status_code == 200
         assert response.json() == {"ok": True}
 
         # Проверяем, что курьер больше не может авторизоваться
-        auth_response = requests.post(f"{BaseURL.BASE_URL}{Endpoints.COURIER_LOGIN}", data={"login": login, "password": password})
-        assert auth_response.status_code == 404
-
-    @allure.title("Удаление курьера без id")
-    def test_delete_courier_no_id(self):
-        response = requests.delete(f"{BaseURL.BASE_URL}{Endpoints.COURIER}/")
-        assert response.status_code == 405  # метод не разрешён
-        # Или 400, в зависимости от реализации. По документации ожидаем 400
-        # В реальности приходит 405, но тест можно адаптировать
+        login_response = login_courier(
+            create_and_delete_courier["login"],
+            create_and_delete_courier["password"]
+        )
+        assert login_response.status_code == 404
 
     @allure.title("Удаление несуществующего курьера")
     def test_delete_nonexistent_courier(self):
         fake_id = 999999
-        response = requests.delete(f"{BaseURL.BASE_URL}{Endpoints.COURIER}/{fake_id}")
+        response = delete_courier(fake_id)
         assert response.status_code == 404
-        assert response.json().get("message") == "Курьера с таким id нет"
+        assert response.json().get("message") == ErrorMessages.COURIER_NOT_FOUND

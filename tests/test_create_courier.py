@@ -1,96 +1,72 @@
 import allure
 import pytest
-import requests
-from config import BaseURL, Endpoints
-from helpers import register_new_courier_and_return_login_password, delete_courier, login_courier
-from data import OrderData
+from api_client import create_courier, login_courier
+from data import ErrorMessages
+from helpers import generate_random_string
 
 @allure.suite("Создание курьера")
 class TestCreateCourier:
 
     @allure.title("Успешное создание курьера")
-    def test_create_courier_success(self):
-        courier_data = register_new_courier_and_return_login_password()
-        assert len(courier_data) == 3, "Не удалось создать курьера"
-        login, password, first_name = courier_data
-
-        # Проверяем, что курьер действительно создан
-        courier_id = login_courier(login, password)
-        assert courier_id is not None, "Курьер не авторизуется"
-
-        # Очистка
-        delete_courier(courier_id)
+    def test_create_courier_success(self, create_and_delete_courier):
+        # Фикстура уже создала и удалит курьера
+        # Проверяем, что курьер действительно создан (авторизация проходит)
+        login_response = login_courier(
+            create_and_delete_courier["login"],
+            create_and_delete_courier["password"]
+        )
+        assert login_response.status_code == 200
+        assert "id" in login_response.json()
 
     @allure.title("Нельзя создать двух одинаковых курьеров")
-    def test_cannot_create_duplicate_courier(self):
-        # Создаём первого курьера
-        courier_data = register_new_courier_and_return_login_password()
-        assert len(courier_data) == 3
-        login, password, first_name = courier_data
+    def test_cannot_create_duplicate_courier(self, create_and_delete_courier):
+        login = create_and_delete_courier["login"]
+        password = create_and_delete_courier["password"]
+        first_name = create_and_delete_courier["first_name"]
 
         # Попытка создать второго с теми же данными
-        payload = {
-            "login": login,
-            "password": password,
-            "firstName": first_name
-        }
-        response = requests.post(f"{BaseURL.BASE_URL}{Endpoints.COURIER}", data=payload)
-        assert response.status_code == 409, f"Ожидался код 409, получен {response.status_code}"
-        assert response.json().get("message") == "Этот логин уже используется"
-
-        # Очистка
-        courier_id = login_courier(login, password)
-        delete_courier(courier_id)
+        response = create_courier(login, password, first_name)
+        assert response.status_code == 409
+        assert response.json().get("message") == ErrorMessages.LOGIN_ALREADY_USED
 
     @allure.title("Обязательные поля при создании курьера")
     @pytest.mark.parametrize("missing_field", ["login", "password", "firstName"])
     def test_required_fields(self, missing_field):
         base_payload = {
-            "login": "test_login",
-            "password": "test_pass",
-            "firstName": "test_name"
+            "login": generate_random_string(),
+            "password": generate_random_string(),
+            "firstName": generate_random_string()
         }
         payload = {k: v for k, v in base_payload.items() if k != missing_field}
-        response = requests.post(f"{BaseURL.BASE_URL}{Endpoints.COURIER}", data=payload)
-        assert response.status_code == 400, f"Ожидался код 400, получен {response.status_code}"
-        assert response.json().get("message") == "Недостаточно данных для создания учетной записи"
+        response = create_courier(
+            payload.get("login", ""),
+            payload.get("password", ""),
+            payload.get("firstName", "")
+        )
+        assert response.status_code == 400
+        assert response.json().get("message") == ErrorMessages.NOT_ENOUGH_DATA
 
     @allure.title("Успешный запрос возвращает {ok:true}")
-    def test_success_response_body(self):
-        # Генерируем уникальные данные
-        login = "test_" + OrderData.generate_random_string(8)
-        password = "pass_" + OrderData.generate_random_string(8)
-        first_name = "name_" + OrderData.generate_random_string(8)
-        payload = {
-            "login": login,
-            "password": password,
-            "firstName": first_name
-        }
-        response = requests.post(f"{BaseURL.BASE_URL}{Endpoints.COURIER}", data=payload)
+    def test_success_response_body(self, create_and_delete_courier):
+        # Создание уже выполнено фикстурой, но нам нужен сам ответ создания
+        # Создаём отдельно, чтобы проверить тело ответа
+        login = generate_random_string()
+        password = generate_random_string()
+        first_name = generate_random_string()
+        response = create_courier(login, password, first_name)
         assert response.status_code == 201
         assert response.json() == {"ok": True}
 
-        # Очистка
-        courier_id = login_courier(login, password)
-        delete_courier(courier_id)
+        # Удаляем вручную (фикстура не применяется)
+        login_resp = login_courier(login, password)
+        if login_resp.status_code == 200:
+            from api_client import delete_courier
+            delete_courier(login_resp.json()["id"])
 
     @allure.title("Создание курьера с уже существующим логином возвращает ошибку")
-    def test_create_with_existing_login(self):
-        # Создаём курьера
-        courier_data = register_new_courier_and_return_login_password()
-        assert len(courier_data) == 3
-        login, password, first_name = courier_data
-
-        # Пытаемся создать с тем же логином, но другим паролем
-        payload = {
-            "login": login,
-            "password": "new_password",
-            "firstName": "new_name"
-        }
-        response = requests.post(f"{BaseURL.BASE_URL}{Endpoints.COURIER}", data=payload)
+    def test_create_with_existing_login(self, create_and_delete_courier):
+        login = create_and_delete_courier["login"]
+        # Пытаемся создать с тем же логином, но другим паролем и именем
+        response = create_courier(login, "new_password", "new_name")
         assert response.status_code == 409
-        assert response.json().get("message") == "Этот логин уже используется"
-
-        # Очистка
-        courier_id = login_courier(login, password)
-        delete_courier(courier_id)
+        assert response.json().get("message") == ErrorMessages.LOGIN_ALREADY_USED
